@@ -1,0 +1,84 @@
+name: Build FFmpeg for OpenHarmony
+
+on:
+  workflow_dispatch:
+  push:
+    branches: ["**"]
+  pull_request:
+    branches: ["**"]
+
+env:
+  FFMPEG_REPO: https://github.com/FFmpeg/FFmpeg.git
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        variant: [gpl, lgpl, gplv3]
+        ref: [master, n8.1]
+      fail-fast: false
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup OpenHarmony SDK
+        id: ohos
+        uses: openharmony-rs/setup-ohos-sdk@v1.0.0
+        with:
+          version: "6.1"
+
+      - name: Set environment
+        shell: bash
+        run: |
+          echo "OHOS_SDK_NATIVE=${{ steps.ohos.outputs.ohos_sdk_native }}" >> $GITHUB_ENV
+          echo "FFMPEG_REF=${{ matrix.ref }}" >> $GITHUB_ENV
+
+      - name: Setup OHOS compiler wrappers
+        shell: bash
+        run: bash scripts/setup.sh
+
+      - name: Source variant config
+        shell: bash
+        run: |
+          source "scripts/variants/${{ matrix.variant }}.sh"
+          echo "VARIANT=${VARIANT}" >> $GITHUB_ENV
+          echo "FF_CONFIGURE_LICENSE=${FF_CONFIGURE_LICENSE}" >> $GITHUB_ENV
+          echo "LICENSE_FILE=${LICENSE_FILE}" >> $GITHUB_ENV
+          echo "ENABLE_GPL_DEPS=${ENABLE_GPL_DEPS}" >> $GITHUB_ENV
+
+      - name: Build third-party dependencies
+        shell: bash
+        run: bash scripts/deps/build_all.sh
+
+      - name: Download FFmpeg source
+        shell: bash
+        run: bash scripts/ffmpeg/download.sh
+
+      - name: Configure FFmpeg
+        shell: bash
+        run: bash scripts/ffmpeg/configure.sh
+
+      - name: Build FFmpeg
+        shell: bash
+        run: bash scripts/ffmpeg/build.sh
+
+      - name: Verify binaries
+        shell: bash
+        run: |
+          echo "=== Built binaries ==="
+          file "${PREFIX}/bin/ffmpeg"
+          file "${PREFIX}/bin/ffprobe"
+          echo "=== Static libraries ==="
+          ls -la "${PREFIX}/lib/"*.a 2>/dev/null || echo "No .a files found"
+
+      - name: Package
+        shell: bash
+        run: bash scripts/package.sh
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ffmpeg-ohos-arm64-v8a-${{ matrix.variant }}-${{ matrix.ref }}
+          path: ${{ env.ARTIFACT_PATH }}
+          if-no-files-found: error
